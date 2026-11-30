@@ -36,6 +36,7 @@ const (
 	modeSkills
 	modeProfileForm
 	modeBgPeek
+	modePlugins
 )
 
 // isSelectorMode reports whether a mode renders the shared selector list
@@ -47,7 +48,7 @@ func isSelectorMode(mode uiMode) bool {
 	switch mode {
 	case modeProviders, modeCatalogProviders, modeModels, modeSessions,
 		modeMcp, modeMcpSearch, modeThemes, modeProfiles, modeLsp, modeProcesses,
-		modeSkills, modeConfigDomains, modeConfig:
+		modeSkills, modeConfigDomains, modeConfig, modePlugins:
 		return true
 	}
 	return false

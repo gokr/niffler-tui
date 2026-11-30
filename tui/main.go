@@ -2491,6 +2491,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.syncViewport(true)
 
+	case pluginPickerMsg:
+		if m.mode == modePlugins && msg.session == m.session {
+			m.controlPending = false
+			m.showPluginPicker(msg)
+		}
+
 	case configDomainsMsg:
 		m.controlPending = false
 		if msg.Err != nil {
@@ -3529,7 +3535,7 @@ func (m *model) layout() {
 		extra++
 	}
 	m.viewport.SetHeight(max(1, height-5-m.input.Height()-extra))
-	if m.mode == modeProviders || m.mode == modeCatalogProviders || m.mode == modeModels || m.mode == modeSessions || m.mode == modeThemes || m.mode == modeProfiles || m.mode == modeSkills || m.mode == modeLsp || m.mode == modeProcesses {
+	if m.mode == modeProviders || m.mode == modeCatalogProviders || m.mode == modeModels || m.mode == modeSessions || m.mode == modeThemes || m.mode == modeProfiles || m.mode == modeSkills || m.mode == modeLsp || m.mode == modeProcesses || m.mode == modePlugins {
 		m.selector.setSize(width-1, max(6, height-4))
 	}
 	if m.mode == modeConnectForm {
@@ -3698,7 +3704,7 @@ func (m model) View() tea.View {
 		switch m.mode {
 		case modeProviders, modeCatalogProviders, modeModels, modeSessions,
 			modeMcp, modeMcpSearch, modeThemes, modeProfiles, modeAgents, modeSkills,
-			modeLsp, modeProcesses, modeConfigDomains, modeConfig:
+			modeLsp, modeProcesses, modeConfigDomains, modeConfig, modePlugins:
 			control = m.selector.list.View()
 			parts = append(parts, control)
 			footer := t(m.loc, "footer.filterChoose")

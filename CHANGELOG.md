@@ -6,6 +6,10 @@ project aims for [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- `/plugin` opens an installed-package picker with a browsable catalog. Select
+  a package to review and confirm install, update/repair, or removal. Mutations
+  go through the conversation's normal approval gate.
+
 ## [0.11.0] — 2026-11-24
 
 This cycle is about the client telling you what is actually true — about the

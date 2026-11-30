@@ -384,8 +384,12 @@ type worktreeMsg struct {
 // git mutations go through core's dispatch/approval gate, not a direct
 // svc.git request. Private session context lets git attribute receipts.
 func worktreeInvoke(comp *sdk.Component, session, tool string, args map[string]any, out any) error {
+	return sessionToolInvoke(comp, session, tool, args, out, 6*time.Minute)
+}
+
+func sessionToolInvoke(comp *sdk.Component, session, tool string, args map[string]any, out any, timeout time.Duration) error {
 	raw, err := comp.Request("core", "session", map[string]any{
-		"sessionId": session, "invoke": map[string]any{"tool": tool, "arguments": args}}, 6*time.Minute)
+		"sessionId": session, "invoke": map[string]any{"tool": tool, "arguments": args}}, timeout)
 	if err != nil {
 		return err
 	}

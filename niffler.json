@@ -22,6 +22,7 @@
         "tui/clientpaths.go",
         "tui/clipboard.go",
         "tui/config_command.go",
+        "tui/plugin_picker.go",
         "tui/config_editor.go",
         "tui/context_status.go",
         "tui/controls.go",

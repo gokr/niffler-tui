@@ -171,6 +171,11 @@ Local commands are handled by the TUI and are never sent to the model:
   conversation in one persisted override (without an inference call)
 - `/connect` — masked provider connection form using models.dev templates or a
   custom OpenAI-compatible endpoint
+- `/plugin` — see installed plugins or choose **Browse plugins** to find more.
+  Select a package to review and confirm installation, update/repair, or removal.
+  Use `/plugin browse <keywords>` for a targeted search or
+  `/plugin install owner/repo [ref]` to review a specific install. Changes use
+  the connected harness’s approval policy; installed does not mean running.
 - `/mcp [add|edit|on|off|refresh|search]` — manage external MCP servers; a bare
   `/mcp` opens the server browser
 - `/lsp [add|edit|remove]` — manage language-server registry entries (config,
