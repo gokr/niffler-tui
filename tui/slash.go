@@ -164,6 +164,9 @@ func builtinSlashCommands() []slashCommand {
 			{Name: "domain", Kind: "string", Description: "configuration domain (omit to browse them all)",
 				Source: &slashSource{Tool: "config.config_list", Field: "domain"}},
 		}},
+		{Name: "plugin", Description: "browse, install and manage plugins", builtin: true, interactive: true, run: localPlugin, Params: []slashParam{
+			{Name: "action", Kind: "enum", Values: []string{"browse", "search", "install"}},
+		}},
 		{Name: "processes", Description: "show and manage background processes", builtin: true, interactive: true, run: localProcesses},
 		{Name: "tasks", Description: "fleet inbox: work submitted to remote instances and how it went; /tasks <jobId> shows one report", builtin: true, run: localTasks, Params: []slashParam{
 			{Name: "jobId", Kind: "string", Description: "optional task id — its bounded report from the peer"},

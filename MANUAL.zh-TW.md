@@ -84,6 +84,7 @@
 - `/provider` — 可搜尋的全域性提供商選擇器（e 編輯、d 刪除），提供環境回退、連線設定和訂閱登入（ChatGPT Plus/Pro 瀏覽器或裝置碼；Claude Pro/Max 瀏覽器）。OAuth 開啟授權 URL 並輪詢，直到 provider 元件儲存令牌；本地回撥埠不可用時可貼上程式碼/重定向 URL，Esc 取消。
 - `/model` — 搜尋所有已配置提供商的模型。直接輸入即可按暱稱或模型 ID 過濾，無需先按 `/`；跨提供商選擇模型時，將提供商和模型一起固定到當前會話，不觸發推理呼叫。
 - `/connect` — 使用 models.dev 模板或自定義 OpenAI 相容端點填寫遮蔽憑據的連線表單。
+- `/plugin` — 查看已安裝的外掛，或選 **Browse plugins** 瀏覽更多。選取後可確認安裝、更新/修復或移除。用 `/plugin browse <關鍵字>` 搜尋，或用 `/plugin install owner/repo [ref]` 指定來源。
 - `/mcp [add|edit|on|off|refresh|search]` — 管理外部 MCP 服務；不帶引數開啟服務瀏覽器。
 - `/lsp [add|edit|remove]` — 管理語言伺服器註冊項。透過配置而非程式碼註冊（如 gopls 對應 .go），使 lsp 工具獲得診斷和精確導航；不帶引數開啟瀏覽器。
 - `/config [domain]` —— 瀏覽並編輯元件宣告的設定：只輸入 `/config` 列出所有配置域

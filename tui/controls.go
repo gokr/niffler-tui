@@ -1771,6 +1771,9 @@ func (m model) handleControlKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, cmd
 	}
+	if m.mode == modePlugins && msg.String() == "enter" {
+		return m.choosePlugin()
+	}
 	// The config browser owns two row types of its own (a domain row and a
 	// field row are configDomainItem/configFieldItem, not selectorItems), so
 	// enter is handled here: falling through to the shared switch below would

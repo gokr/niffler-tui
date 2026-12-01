@@ -333,7 +333,11 @@ type compactResultMsg struct {
 }
 
 func requestInto(comp *sdk.Component, component, tool string, args any, out any) error {
-	raw, err := comp.Request(component, tool, args, controlTimeout)
+	return requestIntoTimeout(comp, component, tool, args, out, controlTimeout)
+}
+
+func requestIntoTimeout(comp *sdk.Component, component, tool string, args any, out any, timeout time.Duration) error {
+	raw, err := comp.Request(component, tool, args, timeout)
 	if err != nil {
 		return fmt.Errorf("%s.%s: %w", component, tool, err)
 	}
