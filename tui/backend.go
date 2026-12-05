@@ -77,6 +77,43 @@ type catalogProvidersResponse struct {
 	Providers []catalogProvider `json:"providers"`
 }
 
+// toolTimeoutTable is core's declared per-tool transport budget, keyed by tool
+// name: `catalog {op: components}` publishes each tool's x-harness.timeoutMs
+// (the cap the tool itself asks callers to wait). A client that awaits a call
+// directly — a slash command does — must use it, or it gives up on a tool that
+// declared how long it needs.
+type toolTimeoutTable map[string]time.Duration
+
+// budget returns the budget to wait for one tool call: the declared cap when
+// the tool names one, never below controlTimeout. A slash command must not be
+// given LESS patience than an ordinary control call, and a tool that declares
+// nothing keeps the control-plane norm.
+func (t toolTimeoutTable) budget(tool string) time.Duration {
+	if d, ok := t[tool]; ok && d > controlTimeout {
+		return d
+	}
+	return controlTimeout
+}
+
+// loadToolTimeouts reads the declared budgets. Best effort by design: a core
+// too old to publish them, or an unreadable catalog, leaves every tool on the
+// control timeout — the behaviour clients had before the table existed.
+func loadToolTimeouts(comp *sdk.Component) toolTimeoutTable {
+	var listing struct {
+		Timeouts map[string]int `json:"toolTimeouts"`
+	}
+	if err := requestInto(comp, "core", "catalog", map[string]any{"op": "components"}, &listing); err != nil {
+		return nil
+	}
+	table := make(toolTimeoutTable, len(listing.Timeouts))
+	for name, ms := range listing.Timeouts {
+		if ms > 0 {
+			table[name] = time.Duration(ms) * time.Millisecond
+		}
+	}
+	return table
+}
+
 // harnessIdentity is the owning harness's identity from the catalog — the
 // clone root plus its git revision — so /status shows which instance the
 // tui is talking to (two clones must never be confused).
@@ -224,7 +261,10 @@ type bootstrapMsg struct {
 	CatalogProviders []catalogProvider
 	Identity         harnessIdentity
 	Self             selfIdentity
-	Conversation     conversationState
+	// ToolTimeouts carries core's declared per-tool budgets (see
+	// toolTimeoutTable): global, not per-session, like the slash registry.
+	ToolTimeouts toolTimeoutTable
+	Conversation conversationState
 	// ConversationExists reports whether the conversation header is already
 	// in the store; false means the first turn will create it (and may pin
 	// the workspace — see model.sessionNeedsCreate).
@@ -893,6 +933,7 @@ func bootstrapBackendCmd(comp *sdk.Component, session string) tea.Cmd {
 			slashCmds  []slashCommand
 			identity   harnessIdentity
 			self       selfIdentity
+			timeouts   toolTimeoutTable
 			listErr    error
 			statusErr  error
 			catalogErr error
@@ -900,12 +941,15 @@ func bootstrapBackendCmd(comp *sdk.Component, session string) tea.Cmd {
 			idErr      error
 		)
 		var wg sync.WaitGroup
-		wg.Add(6)
+		wg.Add(7)
 		go func() { defer wg.Done(); providers, listErr = loadProviderList(comp) }()
 		go func() { defer wg.Done(); status, statusErr = loadProviderStatus(comp) }()
 		go func() { defer wg.Done(); catalog, catalogErr = loadCatalogProviders(comp) }()
 		go func() { defer wg.Done(); slashCmds, slashErr = loadSlashTable(comp) }()
 		go func() { defer wg.Done(); identity, idErr = loadHarnessIdentity(comp) }()
+		// Declared per-tool budgets: best effort, so it is not in the warning
+		// list — an older core simply does not publish them.
+		go func() { defer wg.Done(); timeouts = loadToolTimeouts(comp) }()
 		// Best effort and never fatal: the plugin lookup inside degrades to
 		// version + binary path when plugins is not registered.
 		go func() { defer wg.Done(); self = loadSelfIdentity(comp) }()
@@ -931,6 +975,7 @@ func bootstrapBackendCmd(comp *sdk.Component, session string) tea.Cmd {
 		msg.Self = self
 		msg.SlashCommands = slashCmds
 		msg.SlashErr = slashErr
+		msg.ToolTimeouts = timeouts
 		conversation, exists, err := loadConversationState(comp, session)
 		if err != nil {
 			msg.Warnings = append(msg.Warnings, err.Error())

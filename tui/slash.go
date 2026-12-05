@@ -824,9 +824,15 @@ func slashArgText(rawArgs string) string {
 
 func (m model) slashCallCmd(cmd slashCommand, args map[string]any) tea.Cmd {
 	session := m.session // guard: the result must belong to the conversation it was invoked in
+	// The tool's OWN declared budget, not the control-plane norm: `/doctor`
+	// fans out to every component's self test (10s each, sequential) and
+	// completes in ~12s on a quick run, so waiting the flat 10s reported
+	// "core.doctor: context deadline exceeded" while core was still working.
+	// A tool that says how long it needs is believed.
+	timeout := m.toolTimeouts.budget(cmd.Tool)
 	return func() tea.Msg {
 		var result json.RawMessage
-		err := requestInto(m.comp, cmd.Component, cmd.Tool, args, &result)
+		err := requestIntoTimeout(m.comp, cmd.Component, cmd.Tool, args, &result, timeout)
 		return slashResultMsg{Name: cmd.Name, Session: session, Result: result, Err: err}
 	}
 }
