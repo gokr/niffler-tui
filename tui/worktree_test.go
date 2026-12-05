@@ -239,6 +239,115 @@ func TestInfoFailureAllowsAFreshConversation(t *testing.T) {
 	}
 }
 
+// /worktree add must never leave half of itself behind. Once the tree exists,
+// every later step can still refuse — and the refusal this file was written for
+// is a fork with no completed turn to copy. A tree left behind by that refusal
+// is not a harmless leftover: it is locked to this conversation and occupies the
+// branch and path, so the obvious retry answers "path already exists … refusing
+// to adopt an existing directory".
+func TestWorktreeAddUndoesTheTreeWhenForkRefuses(t *testing.T) {
+	type calls struct {
+		removed bool
+		droppedBranch bool
+		forked bool
+	}
+	run := func(forkError string) (worktreeMsg, calls) {
+		var seen calls
+		request := func(component, tool string, args map[string]any, out any) error {
+			switch {
+			case tool == "session_info":
+				info := out.(*worktreeInfo)
+				info.MessageCount = 4 // has turns, so the decision is fork
+				info.Workspace.Primary = "/repo"
+				info.Workspace.Branch = "main"
+			case tool == "session":
+				*out.(*sessionRootsResponse) = sessionRootsResponse{Cwd: "/repo", CwdPinned: true}
+			case tool == "agent_fork":
+				seen.forked = true
+				fork := out.(*struct {
+					Session string `json:"sessionId"`
+					Error   string `json:"error"`
+				})
+				fork.Error = forkError
+			default:
+				t.Fatalf("unexpected request %s.%s", component, tool)
+			}
+			return nil
+		}
+		invoke := func(_ string, tool string, args map[string]any, out any) error {
+			switch tool {
+			case "git_status":
+				out.(*struct {
+					Text string `json:"text"`
+				}).Text = "## main\n"
+			case "git_worktree":
+				switch args["op"] {
+				case "add":
+					v := out.(*struct{ Path, Branch string })
+					v.Path, v.Branch = "/repo.wt/doctor", "doctor"
+				case "remove":
+					seen.removed = true
+					seen.droppedBranch = args["delete_branch"] == true
+				}
+			}
+			return nil
+		}
+		return worktreeCommandWith("/repo", "/repo", "add", "doctor", false,
+			request, invoke, nil)().(worktreeMsg), seen
+	}
+
+	// A fork with nothing to copy is not a refusal: the conversation moves
+	// instead, exactly as the pristine case already does, and the tree stays.
+	msg, seen := run("nothing to fork: this conversation has no completed turn yet")
+	if msg.Err != nil {
+		t.Fatalf("an empty fork failed the tree request: %v", msg.Err)
+	}
+	if seen.removed {
+		t.Fatal("the tree was removed even though the command succeeded")
+	}
+	if msg.Cwd != "/repo.wt/doctor" || msg.Target != "/repo" {
+		t.Fatalf("fallback did not move the conversation: %+v", msg)
+	}
+	if !strings.Contains(msg.Text, "move") {
+		t.Fatalf("the report still claims a fork:\n%s", msg.Text)
+	}
+
+	// Any OTHER refusal is real, so the command must put the tree back.
+	msg, seen = run("store unreachable")
+	if msg.Err == nil {
+		t.Fatal("a real fork failure was reported as success")
+	}
+	if !seen.removed || !seen.droppedBranch {
+		t.Fatalf("a failed fork left the tree behind (calls %+v): %v", seen, msg.Err)
+	}
+	for _, want := range []string{"store unreachable", "removed again"} {
+		if !strings.Contains(msg.Err.Error(), want) {
+			t.Fatalf("the undo message is missing %q: %v", want, msg.Err)
+		}
+	}
+}
+
+// The classifier is the whole safety condition of the fallback above: only
+// "there was nothing to copy" may be read as "a move is equivalent".
+func TestWorktreeForkIsEmpty(t *testing.T) {
+	for _, refusal := range []string{
+		"nothing to fork: this conversation has no completed turn yet",
+		"nothing to fork: the selection excluded every record",
+	} {
+		if !worktreeForkIsEmpty(refusal) {
+			t.Fatalf("not read as empty: %q", refusal)
+		}
+	}
+	for _, refusal := range []string{
+		"", "store unreachable", "session_prepare failed: timeout",
+		"cannot read this conversation's history (store unavailable)",
+	} {
+		if worktreeForkIsEmpty(refusal) {
+			t.Fatalf("a real refusal would have been swallowed: %q", refusal)
+		}
+	}
+}
+
 // /worktree status asked for `git_worktree_list {status: true}` — the whole
 // point of the view — and rendered it through the human-facing report, so the
 // report must carry the facts that decision needs: this conversation's place in

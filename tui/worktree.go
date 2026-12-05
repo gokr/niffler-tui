@@ -66,6 +66,15 @@ func worktreeBirthDecision(pristine, pinned, dirty, explicitFork bool) string {
 	return "move"
 }
 
+// worktreeForkIsEmpty reports whether a fork refusal means "there was no
+// completed history to copy" — the one refusal that must not fail a tree
+// request, because a move is equivalent when there is nothing to carry over.
+// Every other refusal (unknown source, store unreachable, budget excluded
+// every record) is a real failure and keeps the undo.
+func worktreeForkIsEmpty(refusal string) bool {
+	return strings.Contains(refusal, "nothing to fork")
+}
+
 // worktreeAddReport says what just happened and what the new tree cannot carry.
 // The old text was a decision word plus a flag name ("refuse … use --fork"),
 // which described the implementation rather than the situation: a human reading
@@ -559,6 +568,38 @@ func worktreeCommandWith(session, cwd, action, name string, explicitFork bool,
 			if created.Path == "" {
 				return fail(fmt.Errorf("git did not return a created tree path"))
 			}
+			// Everything after the tree exists can still refuse, and a refusal
+			// that leaves the tree behind is a HALF-DONE command: the human sees
+			// an error, no conversation moved, and a locked branch+trees pair is
+			// now in the way of the retry ("path already exists … refusing to
+			// adopt an existing directory"). Retire the tree we just made before
+			// reporting anything below, so a failed /worktree add leaves the
+			// filesystem and git metadata exactly as it found it.
+			//
+			// `forkedChild` is named in the message when one exists: a fork that
+			// succeeded before a LATER step refused leaves a durable child record
+			// whose worktree this undo removes. Core already treats that shape
+			// correctly (a conversation whose workspace is gone falls back and
+			// appends a notice), but silently deleting a conversation id the human
+			// can see in /sessions would be the worse honesty.
+			forkedChild := ""
+			undo := func(cause error) error {
+				var receipt json.RawMessage
+				err := invoke(session, "git_worktree", map[string]any{
+					"op": "remove", "repo": primary, "path": created.Path,
+					"delete_branch": true, "force": true}, &receipt)
+				child := ""
+				if forkedChild != "" {
+					child = "; the fork it already created is " + forkedChild +
+						" — its worktree is gone, so it now falls back to the primary"
+				}
+				if err != nil {
+					return fmt.Errorf("%w (the tree at %s could NOT be removed: %v — remove it yourself with /worktree rm %s%s)",
+						cause, created.Path, err, created.Path, child)
+				}
+				return fmt.Errorf("%w — the tree at %s was removed again, so nothing changed%s",
+					cause, created.Path, child)
+			}
 			target := session
 			if decision == "fork" {
 				var fork struct {
@@ -566,19 +607,30 @@ func worktreeCommandWith(session, cwd, action, name string, explicitFork bool,
 					Error   string `json:"error"`
 				}
 				if err := request("agent", "agent_fork", map[string]any{"source": session, "cwd": created.Path}, &fork); err != nil {
-					return fail(fmt.Errorf("tree created at %s; fork failed: %w", created.Path, err))
+					return fail(undo(fmt.Errorf("fork failed: %w", err)))
 				}
 				if fork.Error != "" || fork.Session == "" {
-					return fail(fmt.Errorf("tree created at %s; fork refused: %s", created.Path, fork.Error))
+					if !worktreeForkIsEmpty(fork.Error) {
+						return fail(undo(fmt.Errorf("fork refused: %s", fork.Error)))
+					}
+					// NOTHING TO COPY IS NOT A REASON TO REFUSE THE TREE. A fork with
+					// no completed turn has an empty history by definition, so the
+					// alternative — move — loses exactly as little: the same rule the
+					// pristine branch of worktreeBirthDecision already encodes, for
+					// the one path that does not know it is pristine (--fork on a
+					// conversation whose turns are all still in flight).
+					decision = "move"
+				} else {
+					target = fork.Session
+					forkedChild = fork.Session
 				}
-				target = fork.Session
 			}
 			var selected sessionRootsResponse
 			if err := request("core", "session", map[string]any{"sessionId": target, "cwd": created.Path, "isolation": "worktree", "checkout": map[string]any{"primaryRoot": primary, "branch": created.Branch}}, &selected); err != nil {
-				return fail(fmt.Errorf("tree created at %s; selection failed: %w", created.Path, err))
+				return fail(undo(fmt.Errorf("selection failed: %w", err)))
 			}
 			if selected.Error != "" {
-				return fail(fmt.Errorf("tree created at %s; selection refused: %s", created.Path, selected.Error))
+				return fail(undo(fmt.Errorf("selection refused: %s", selected.Error)))
 			}
 			msg.Target = target
 			msg.Cwd = created.Path
