@@ -428,7 +428,12 @@ type model struct {
 	// Profile selection is client state for new conversations; bootstrap
 	// loads only the selected conversation's persisted controls.
 	toolProfile string
-	agent       string // birth identity for conversations started from here on
+	// toolTimeouts is core's declared per-tool transport budget, loaded at
+	// bootstrap. Slash commands await their call directly (unlike a turn, whose
+	// dispatch core budgets), so the client is the only one that can honour a
+	// tool's own x-harness.timeoutMs. Global, not per-conversation.
+	toolTimeouts toolTimeoutTable
+	agent        string // birth identity for conversations started from here on
 	// UI identity + lease (core's ui registry): the component name is
 	// "tui-<hex>" so approval routing is private to this terminal, and the
 	// registry number is the "Niffler 1" header label. launchDir keys the
@@ -2006,6 +2011,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.catalogProviders = msg.CatalogProviders
 		m.harnessIdentity = msg.Identity
 		m.selfIdentity = msg.Self
+		if msg.ToolTimeouts != nil {
+			m.toolTimeouts = msg.ToolTimeouts
+		}
 		m.providerOverride = msg.Conversation.ProviderOverride
 		// A conversation remembers the provider it was using — but this harness
 		// may not have it (a store copied from another root, another .env).

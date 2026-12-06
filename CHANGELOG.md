@@ -8,7 +8,12 @@ project aims for [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `/plugin` opens an installed-package picker with a browsable catalog. Select
   a package to review and confirm install, update/repair, or removal. Mutations
-  go through the conversation's normal approval gate.
+  go through the conversation's normal approval gate. It replaces the plugins
+  component's five declarative commands (`/plugins`, `/plugins-search`,
+  `/plugins-install`, `/plugins-update`, `/plugins-remove`), which the harness
+  removed in the same window — a built-in only shadows a registered command of
+  the same name, so `/plugins` used to sit next to `/plugin` in the command
+  list. The tools behind them are unchanged.
 
 ## [0.11.0] — 2026-11-24
 
