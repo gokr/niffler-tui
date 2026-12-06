@@ -1702,7 +1702,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "tab":
 			var cmd tea.Cmd
-			if strings.HasPrefix(strings.TrimSpace(m.input.Value()), "/") {
+			// An @-reference wins over slash completion: a command line can
+			// take file arguments (`/code @AGENTS.md`), and opening on the
+			// leading "/" alone sent every such Tab to the command-name
+			// completer, which has nothing to offer mid-command.
+			if _, _, _, atRef := fileTokenAtCursor([]rune(m.input.Value()), len([]rune(m.input.Value()))); atRef {
+				m, cmd = m.handleFileTab(false)
+			} else if strings.HasPrefix(strings.TrimSpace(m.input.Value()), "/") {
 				m, cmd = m.handleSlashTab(false)
 			} else {
 				m, cmd = m.handleFileTab(false)

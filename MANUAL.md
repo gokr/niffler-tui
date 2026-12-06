@@ -368,8 +368,13 @@ Local commands are handled by the TUI and are never sent to the model:
   shell alias — the leading marker is all it takes, no subcommand — and the
   command runs locally exactly as typing it would (`!` shows output, `?`
   sends it to the model, neither is approval-gated). Arguments interpolate
-  the same way and @-references resolve to workspace paths, so
-  `/alias code !code $1` makes `/code @AGENTS.md` run `code <workspace>/AGENTS.md`.
+  the same way, each one shell-quoted so a path stays a single argument, and
+  an unset positional is empty (as in a shell) rather than an error, so
+  `!code ${1:-.}` opens the root on a bare `/code`. @-references resolve:
+  a workspace file becomes its absolute path, any other reference keeps its
+  path and drops the marker, and Tab completes references after a
+  `$1`-style command too — so `/alias code !code $1` makes
+  `/code @AGENTS.md` run `code <workspace>/AGENTS.md`.
   `/alias shell <name> …` and `/alias prompt <name> …` force a kind when a
   body is ambiguous. A bare `/alias` or `/alias list` lists the definitions
   and `/alias rm <name>` deletes one; definitions persist in the per-user
