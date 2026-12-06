@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // aliasTestModel builds a model with the alias store pointed at a private
@@ -561,14 +562,22 @@ func TestAliasShellInvoke(t *testing.T) {
 	m := aliasTestModel(t)
 	m.aliases["echo"] = aliasEntry{Shell: "!echo $1"}
 
-	// A missing positional argument is refused before anything runs.
+	// A shell line with no argument still runs: an unset $1 is empty in a
+	// shell, which is what lets `/alias code !code ${1:-.}` open the root.
 	updated, cmd := m.executeLocalCommand("/echo")
 	out := updated.(model)
-	if cmd != nil {
-		t.Fatal("/echo with no argument still dispatched")
+	if cmd == nil {
+		t.Fatal("/echo with no argument should still run")
 	}
-	if last := out.blocks[len(out.blocks)-1]; !strings.Contains(last.text, "needs argument $1") {
-		t.Fatalf("missing-argument block = %q", last.text)
+	if last := out.blocks[len(out.blocks)-1]; last.text != "→ ! echo" {
+		t.Fatalf("empty-argument meta line = %q", last.text)
+	}
+
+	// Defaulting in the body works because $1 expanded to nothing.
+	m.aliases["root"] = aliasEntry{Shell: "!code ${1:-.}"}
+	updated, _ = m.executeLocalCommand("/root")
+	if last := updated.(model).blocks[len(updated.(model).blocks)-1]; last.text != "→ ! code ${1:-.}" {
+		t.Fatalf("body default should reach the shell intact, got %q", last.text)
 	}
 
 	// With an argument the shell escape is issued (bang.go), not a turn.
@@ -611,12 +620,23 @@ func TestAliasShellResolvesFileRefs(t *testing.T) {
 		t.Fatalf("file ref not resolved to its workspace path:\n got %q\nwant %q", last.text, want)
 	}
 
-	// A reference that is not a workspace file is left as typed (the shell
-	// sees the literal text, as it would for any non-file @token).
+	// A reference that is not a workspace file keeps its path but drops the
+	// marker: "@" is reference syntax, not part of the name, and a bare name
+	// resolving against the shell's own cwd is the common case.
 	m.aliases["miss"] = aliasEntry{Shell: "!code $1"}
 	updated, _ = m.executeLocalCommand("/miss @nope.md")
-	if last := updated.(model).blocks[len(updated.(model).blocks)-1]; last.text != "→ ! code @nope.md" {
-		t.Fatalf("missing ref should stay literal, got %q", last.text)
+	if last := updated.(model).blocks[len(updated.(model).blocks)-1]; last.text != "→ ! code nope.md" {
+		t.Fatalf("non-workspace ref should lose its marker, got %q", last.text)
+	}
+
+	// A path with spaces survives as one shell argument.
+	if err := os.WriteFile(filepath.Join(dir, "with space.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	updated, _ = m.executeLocalCommand("/code @`with space.md`")
+	wantSpace := "→ ! code '" + filepath.Join(dir, "with space.md") + "'"
+	if last := updated.(model).blocks[len(updated.(model).blocks)-1]; last.text != wantSpace {
+		t.Fatalf("spaced ref not quoted:\n got %q\nwant %q", last.text, wantSpace)
 	}
 }
 
@@ -647,5 +667,44 @@ func TestAliasPromptResolvesFileRefs(t *testing.T) {
 	updated, _ = m2.executeLocalCommand("/rev")
 	if text := updated.(model).blocks[len(updated.(model).blocks)-1].text; strings.Contains(text, "file references") {
 		t.Fatalf("plain prompt gained a footer: %q", text)
+	}
+}
+
+func TestAliasShellTabCompletesAtReferences(t *testing.T) {
+	m := aliasTestModel(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "search.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.cwd = dir
+
+	// A Tab after an @ inside a command line must reach file completion; the
+	// leading "/" alone used to send every Tab to slash completion.
+	m.fileList = map[string]fileListEntry{dir: {files: []string{"search.md"}, at: time.Now()}}
+	m.input.SetValue("/code @sea")
+	m.input.CursorEnd()
+	updated, _ := m.handleFileTab(false)
+	if got := updated.input.Value(); got != "/code @search.md " {
+		t.Fatalf("Tab did not complete the @-reference: %q", got)
+	}
+}
+
+func TestAliasShellBodyRefAndDefaults(t *testing.T) {
+	m := aliasTestModel(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.cwd = dir
+
+	// A reference written into the body resolves too.
+	m.aliases["agents"] = aliasEntry{Shell: "!code @AGENTS.md"}
+	updated, cmd := m.executeLocalCommand("/agents")
+	if cmd == nil {
+		t.Fatal("no command issued")
+	}
+	want := "→ ! code " + filepath.Join(dir, "AGENTS.md")
+	if last := updated.(model).blocks[len(updated.(model).blocks)-1]; last.text != want {
+		t.Fatalf("body ref not resolved:\n got %q\nwant %q", last.text, want)
 	}
 }

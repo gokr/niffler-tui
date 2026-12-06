@@ -280,7 +280,7 @@ func splitAliasArgs(s string) []string {
 				cur.WriteRune(r)
 			}
 			inToken = true
-		case r == '\'' || r == '"':
+		case r == '\'' || r == '"' || r == '`':
 			quote = r
 			inToken = true
 		case r == ' ' || r == '\t' || r == '\n':
@@ -679,6 +679,40 @@ func (m model) runAliasCall(name, body, extra string) (tea.Model, tea.Cmd) {
 	}
 }
 
+// shellQuote single-quotes one word for /bin/sh when it contains anything
+// the shell would word-split or interpret. A plain path is returned
+// unchanged, so the meta line stays readable for the common case.
+func shellQuote(s string) string {
+	if s == "" {
+		return `""`
+	}
+	safe := true
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("./_+-:%,=@", r):
+		default:
+			safe = false
+		}
+	}
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// shellQuoted applies shellQuote to every argument, so an interpolated $1
+// that contains a space stays one argument instead of splitting into several.
+// A body that wants it verbatim still can: quoting the whole command line in
+// the alias definition is the author's escape hatch.
+func shellQuoted(argv []string) []string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		out[i] = shellQuote(a)
+	}
+	return out
+}
+
 // runAliasShell runs a shell alias: interpolate the invocation's arguments
 // into the stored command line, resolve @-references the way a prompt does,
 // and hand the result to the same shell escape a typed `!command` uses.
@@ -690,28 +724,72 @@ func (m model) runAliasCall(name, body, extra string) (tea.Model, tea.Cmd) {
 // file name would, and a bare name is not a valid @-reference anyway
 // (fileRefExists requires it to resolve inside the workspace).
 func (m model) runAliasShell(name, body, extra string) (tea.Model, tea.Cmd) {
-	// Substitute even with no arguments: a bare `/code` against a body that
-	// names $1 must report the missing argument rather than run `$1` literally.
+	// Tokenize, resolve the invocation's @-references per argument, THEN
+	// substitute. Resolving before tokenizing would split a resolved path on
+	// its spaces; substituting before resolving would lose the reference
+	// syntax. Each argument is quoted as it is interpolated, so a path is one
+	// shell argument.
+	argv := make([]string, 0, 8)
+	for _, arg := range splitAliasArgs(extra) {
+		argv = append(argv, m.resolveShellRefArg(arg))
+	}
+	// An unset positional expands to nothing, as in a shell, so the body's own
+	// defaulting works: `!code ${1:-.}` makes a bare `/code` open the
+	// workspace root. A call alias keeps the strict "needs argument $N"
+	// behaviour — a JSON argument silently reading "" would hide the mistake.
 	missing := 0
-	command := substituteAliasTokens(body, splitAliasArgs(extra), name, &missing)
-	if missing > 0 {
-		return m.aliasError("alias.callArgs", name, fmt.Sprintf("needs argument $%d", missing))
-	}
-	for _, ref := range fileRefsIn(command) {
-		// Same predicate the prompt path uses: an absolute reference stays as
-		// typed (fileRefExists rejects it anyway); a workspace one is replaced
-		// by its absolute path so no shell cwd can defeat it.
-		if !fileRefExists(m.compCwd(), ref) {
-			continue
-		}
-		abs := filepath.Join(m.compCwd(), filepath.FromSlash(ref))
-		command = strings.ReplaceAll(command, "@"+ref, abs)
-	}
+	command := substituteAliasTokens(body, shellQuoted(argv), name, &missing)
+	// A reference written into the body itself ("/alias code !code @AGENTS.md")
+	// is resolved the same way.
+	command = m.resolveShellRefsInLine(command)
 	cmd, ask, ok := shellEscape(command)
 	if !ok {
 		return m.aliasError("alias.badShell", name, command)
 	}
 	return m.shellEscapeStart(cmd, ask)
+}
+
+// resolveShellRefsInLine resolves the @-references in a command line. A
+// workspace file becomes its absolute path, so no shell cwd can defeat it; any
+// other reference keeps its path but still loses the marker, because "@" is
+// reference syntax rather than part of the name — a bare name that resolves
+// against the shell's own cwd is the common case, and that is what makes
+// `/code @search.md` work.
+func (m model) resolveShellRefsInLine(command string) string {
+	for _, ref := range fileRefsIn(command) {
+		target := ref
+		if fileRefExists(m.compCwd(), ref) {
+			target = filepath.Join(m.compCwd(), filepath.FromSlash(ref))
+		}
+		// Replace the whole token: a spaced reference is written
+		// @`with space.md` (insertFileRef), so matching "@"+ref would leave a
+		// stray backtick behind.
+		for _, token := range []string{"@`" + ref + "`", "@" + ref} {
+			if strings.Contains(command, token) {
+				command = strings.ReplaceAll(command, token, shellQuote(target))
+				break
+			}
+		}
+	}
+	return command
+}
+
+// resolveShellRefArg resolves one already-tokenized invocation argument: an
+// @-reference becomes its path (absolute inside the workspace), anything else
+// is returned unchanged.
+func (m model) resolveShellRefArg(arg string) string {
+	ref, ok := strings.CutPrefix(arg, "@")
+	if !ok {
+		return arg
+	}
+	ref = strings.TrimSuffix(strings.TrimPrefix(ref, "`"), "`")
+	if ref == "" {
+		return arg
+	}
+	if fileRefExists(m.compCwd(), ref) {
+		return filepath.Join(m.compCwd(), filepath.FromSlash(ref))
+	}
+	return ref
 }
 
 // aliasCheckMsg reports the async tool-existence probe for a freshly defined
