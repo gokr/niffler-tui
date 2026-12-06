@@ -364,10 +364,17 @@ Local commands are handled by the TUI and are never sent to the model:
   any extra words appended to the stored prompt) sends it as an ordinary turn.
   `/alias add <name> cli call <tool> '<json>'` instead defines a call alias
   that invokes a harness tool directly, with `$1`…`$9` interpolating the
-  invocation's arguments. A bare `/alias` or `/alias list` lists the
-  definitions and `/alias rm <name>` deletes one; definitions persist in the
-  per-user state dir, complete on Tab, and appear in `/help`. Built-in names
-  cannot be shadowed
+  invocation's arguments. A body that starts with `!` (or `?`) defines a
+  shell alias — the leading marker is all it takes, no subcommand — and the
+  command runs locally exactly as typing it would (`!` shows output, `?`
+  sends it to the model, neither is approval-gated). Arguments interpolate
+  the same way and @-references resolve to workspace paths, so
+  `/alias code !code $1` makes `/code @AGENTS.md` run `code <workspace>/AGENTS.md`.
+  `/alias shell <name> …` and `/alias prompt <name> …` force a kind when a
+  body is ambiguous. A bare `/alias` or `/alias list` lists the definitions
+  and `/alias rm <name>` deletes one; definitions persist in the per-user
+  state dir, complete on Tab, and appear in `/help`. Built-in names cannot be
+  shadowed
 - `/help` — command summary, generated from the registered command table so
   it always lists every built-in (and every plugin command)
 

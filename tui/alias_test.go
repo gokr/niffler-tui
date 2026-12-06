@@ -513,3 +513,139 @@ func TestAliasFileObjectForms(t *testing.T) {
 		t.Fatalf("prompt entry = %#v", got["o"])
 	}
 }
+
+func TestAliasShellDefinePersist(t *testing.T) {
+	m := aliasTestModel(t)
+
+	// Auto-detected from a bang body — no subcommand needed.
+	updated, text := runAliasCommand(t, m, `/alias code !code $1`)
+	got, ok := updated.aliases["code"]
+	if !ok || got.Shell == "" {
+		t.Fatalf("shell alias not stored: %#v (%s)", got, text)
+	}
+	if got.Prompt != "" || got.Call != "" {
+		t.Fatalf("shell alias stored other bodies too: %#v", got)
+	}
+
+	// A stored shell alias survives a reload (the {"shell": …} object form).
+	if reloaded := loadAliases(); reloaded["code"].Shell == "" {
+		t.Fatalf("shell alias did not reload: %#v", reloaded)
+	}
+
+	// An explicit /alias shell body must be a shell escape; a prompt body is
+	// rejected rather than silently stored.
+	if _, text = runAliasCommand(t, m, `/alias shell bad just a prompt`); !strings.Contains(text, "shell command is required") {
+		t.Fatalf("expected shellExpected error, got %q", text)
+	}
+
+	// /alias prompt still lets a bang body be a literal prompt.
+	updated, _ = runAliasCommand(t, m, `/alias prompt lit !not a shell`)
+	if got := updated.aliases["lit"]; got.Prompt != "!not a shell" || got.Shell != "" {
+		t.Fatalf("explicit prompt with bang body = %#v", got)
+	}
+}
+
+func TestAliasShellListing(t *testing.T) {
+	m := aliasTestModel(t)
+	m.aliases["code"] = aliasEntry{Shell: "!code $1"}
+	out, text := runAliasCommand(t, m, `/alias list`)
+	if !strings.Contains(text, "shell: !code $1") {
+		t.Fatalf("listing should name the shell kind: %q", text)
+	}
+	if len(out.aliases) != 1 {
+		t.Fatalf("list changed the alias set: %#v", out.aliases)
+	}
+}
+
+func TestAliasShellInvoke(t *testing.T) {
+	m := aliasTestModel(t)
+	m.aliases["echo"] = aliasEntry{Shell: "!echo $1"}
+
+	// A missing positional argument is refused before anything runs.
+	updated, cmd := m.executeLocalCommand("/echo")
+	out := updated.(model)
+	if cmd != nil {
+		t.Fatal("/echo with no argument still dispatched")
+	}
+	if last := out.blocks[len(out.blocks)-1]; !strings.Contains(last.text, "needs argument $1") {
+		t.Fatalf("missing-argument block = %q", last.text)
+	}
+
+	// With an argument the shell escape is issued (bang.go), not a turn.
+	updated, cmd = m.executeLocalCommand("/echo hello")
+	out = updated.(model)
+	if cmd == nil {
+		t.Fatal("/echo hello issued no command")
+	}
+	if out.busy {
+		t.Fatal("a shell alias started a model turn")
+	}
+	if last := out.blocks[len(out.blocks)-1]; last.text != "→ ! echo hello" {
+		t.Fatalf("shell meta line = %q", last.text)
+	}
+
+	// The ? marker is honoured too, so its output goes to the model.
+	m.aliases["ask"] = aliasEntry{Shell: "?ls $1"}
+	updated, _ = m.executeLocalCommand("/ask .")
+	if last := updated.(model).blocks[len(updated.(model).blocks)-1]; last.text != "→ ? ls ." {
+		t.Fatalf("ask meta line = %q", last.text)
+	}
+}
+
+func TestAliasShellResolvesFileRefs(t *testing.T) {
+	m := aliasTestModel(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.cwd = dir
+	m.aliases["code"] = aliasEntry{Shell: "!code $1"}
+
+	updated, cmd := m.executeLocalCommand("/code @AGENTS.md")
+	out := updated.(model)
+	if cmd == nil {
+		t.Fatal("no command issued")
+	}
+	want := "→ ! code " + filepath.Join(dir, "AGENTS.md")
+	if last := out.blocks[len(out.blocks)-1]; last.text != want {
+		t.Fatalf("file ref not resolved to its workspace path:\n got %q\nwant %q", last.text, want)
+	}
+
+	// A reference that is not a workspace file is left as typed (the shell
+	// sees the literal text, as it would for any non-file @token).
+	m.aliases["miss"] = aliasEntry{Shell: "!code $1"}
+	updated, _ = m.executeLocalCommand("/miss @nope.md")
+	if last := updated.(model).blocks[len(updated.(model).blocks)-1]; last.text != "→ ! code @nope.md" {
+		t.Fatalf("missing ref should stay literal, got %q", last.text)
+	}
+}
+
+func TestAliasPromptResolvesFileRefs(t *testing.T) {
+	m := aliasTestModel(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.cwd = dir
+	m.aliases["rev"] = aliasEntry{Prompt: "review"}
+
+	// The invocation never reaches main.go's Enter branch, so the footer has
+	// to be appended by runAlias.
+	updated, cmd := m.executeLocalCommand("/rev @AGENTS.md")
+	out := updated.(model)
+	if cmd == nil {
+		t.Fatal("prompt alias issued no turn")
+	}
+	text := out.blocks[len(out.blocks)-1].text
+	if !strings.Contains(text, "@AGENTS.md") || !strings.Contains(text, "file references") {
+		t.Fatalf("prompt alias lost its @-reference footer: %q", text)
+	}
+
+	// No reference in the input, no footer: a plain alias prompt stays clean.
+	m2 := aliasTestModel(t)
+	m2.aliases["rev"] = aliasEntry{Prompt: "review the diff"}
+	updated, _ = m2.executeLocalCommand("/rev")
+	if text := updated.(model).blocks[len(updated.(model).blocks)-1].text; strings.Contains(text, "file references") {
+		t.Fatalf("plain prompt gained a footer: %q", text)
+	}
+}
