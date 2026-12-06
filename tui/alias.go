@@ -1,6 +1,8 @@
-// User-defined slash aliases (/alias): a name bound to either a fixed prompt
-// that, when invoked, is sent as an ordinary conversation turn, or a
-// `cli call <tool> '<json>'` command that invokes a harness tool directly.
+// User-defined slash aliases (/alias): a name bound to one of three bodies —
+// a fixed prompt that, when invoked, is sent as an ordinary conversation turn;
+// a `cli call <tool> '<json>'` command that invokes a harness tool directly;
+// or a shell escape (`!cmd` / `?cmd`) that runs locally, exactly as typing it
+// would (bang.go — client-side, no approval gate).
 // Aliases are a client-side convenience — they never touch the slash registry
 // (no component, no tool call for prompt aliases) — and live in a small JSON
 // file in the per-user state dir, alongside the theme, locale and session
@@ -13,13 +15,20 @@
 //	/alias <name> <prompt…>           define a prompt (sugar for `add`)
 //	/alias add <name> <prompt…>       define a prompt
 //	/alias add <name> cli call …      define a call alias (auto-detected)
+//	/alias add <name> !command …      define a shell alias (auto-detected)
 //	/alias call <name> cli call …     define a call alias (explicit)
+//	/alias shell <name> !command …    define a shell alias (explicit)
 //	/alias prompt <name> <prompt…>    define a prompt (explicit)
 //	/alias rm <name>                  delete (`remove` is an alias)
 //
 // Invoking `/commit and push` sends the stored prompt for /commit with
 // " and push" appended; an alias with no extra text sends the prompt
 // verbatim. Aliases appear in Tab completion and in /help's own section.
+//
+// A shell alias's body is a bang command, so `/code @AGENTS.md` becomes
+// `!code AGENTS.md`: the leading marker selects the shell (as it does on the
+// input line), @-references resolve to workspace paths exactly as they do for
+// a prompt (filecomp.go), and the invocation's arguments fill $1…$9/$*/$0/$$.
 //
 // A call alias's body is the same grammar the `cli` binary accepts:
 // `cli call <tool> '<json-args>'` (tool may be dotted or flat; args default
@@ -32,6 +41,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -42,10 +52,12 @@ import (
 
 // aliasEntry is one user-defined alias. Exactly one field is set: Prompt for
 // a prompt alias (sent as a conversation turn), Call for a call alias (a
-// `cli call …` line executed as a tool invocation).
+// `cli call …` line executed as a tool invocation), Shell for a shell alias
+// (a `!cmd`/`?cmd` line run as a client-side shell escape).
 type aliasEntry struct {
 	Prompt string
 	Call   string
+	Shell  string
 }
 
 // MarshalJSON preserves the on-disk shape: a prompt alias serializes as the
@@ -55,6 +67,9 @@ func (e aliasEntry) MarshalJSON() ([]byte, error) {
 	if e.Call != "" {
 		return json.Marshal(map[string]string{"call": e.Call})
 	}
+	if e.Shell != "" {
+		return json.Marshal(map[string]string{"shell": e.Shell})
+	}
 	return json.Marshal(e.Prompt)
 }
 
@@ -62,9 +77,10 @@ func (e aliasEntry) MarshalJSON() ([]byte, error) {
 type aliasKind int
 
 const (
-	aliasKindAuto aliasKind = iota // call if the body is a cli call line, else prompt
+	aliasKindAuto aliasKind = iota // call for a cli call line, shell for a bang, else prompt
 	aliasKindPrompt
 	aliasKindCall
+	aliasKindShell
 )
 
 // aliasSubcommands returns /alias's declared subcommands. The entry
@@ -79,6 +95,7 @@ func aliasSubcommands() []slashSubcommand {
 		{name: "list", run: aliasList},
 		{name: "rm", aliases: []string{"remove"}, run: aliasRemove},
 		{name: "call", run: aliasAddCall},
+		{name: "shell", aliases: []string{"bang"}, run: aliasAddShell},
 		{name: "prompt", run: aliasAddPrompt},
 	}
 }
@@ -115,6 +132,7 @@ func decodeAlias(raw json.RawMessage) (aliasEntry, bool) {
 	}
 	var obj struct {
 		Call   string `json:"call"`
+		Shell  string `json:"shell"`
 		Prompt string `json:"prompt"`
 	}
 	if err := json.Unmarshal(raw, &obj); err != nil {
@@ -125,6 +143,12 @@ func decodeAlias(raw json.RawMessage) (aliasEntry, bool) {
 			return aliasEntry{}, false
 		}
 		return aliasEntry{Call: call}, true
+	}
+	if shell := strings.TrimSpace(obj.Shell); shell != "" {
+		if _, _, ok := shellEscape(shell); !ok {
+			return aliasEntry{}, false
+		}
+		return aliasEntry{Shell: shell}, true
 	}
 	if prompt := strings.TrimSpace(obj.Prompt); prompt != "" {
 		return aliasEntry{Prompt: prompt}, true
@@ -175,6 +199,14 @@ func validAliasName(name string) bool {
 }
 
 // ---- cli call parsing ------------------------------------------------------
+
+// isShellAliasBody reports whether a define body is a shell escape. Both
+// markers are accepted, so the shape a human would type on the input line
+// works verbatim; shellEscape() is the authority on what each one runs.
+func isShellAliasBody(body string) bool {
+	_, _, ok := shellEscape(strings.TrimSpace(body))
+	return ok
+}
 
 const aliasCallPrefix = "cli call"
 
@@ -382,6 +414,10 @@ func (m model) aliasLines() []string {
 			lines = append(lines, "  /"+name+" — "+t(m.loc, "alias.listingCall", entry.Call))
 			continue
 		}
+		if entry.Shell != "" {
+			lines = append(lines, "  /"+name+" — "+t(m.loc, "alias.listingShell", entry.Shell))
+			continue
+		}
 		lines = append(lines, "  /"+name+" — "+entry.Prompt)
 	}
 	return lines
@@ -434,6 +470,11 @@ func aliasAddPrompt(m model, cmd slashCommand, argument string) (tea.Model, tea.
 	return aliasDefine(m, cmd, argument, aliasKindPrompt)
 }
 
+// aliasAddShell defines a shell alias, requiring a bang body.
+func aliasAddShell(m model, cmd slashCommand, argument string) (tea.Model, tea.Cmd) {
+	return aliasDefine(m, cmd, argument, aliasKindShell)
+}
+
 // aliasDefine defines (or overwrites) an alias. The name is normalized to
 // lowercase and validated; a built-in name (or `alias` itself) is refused so
 // a user alias can never shadow a real command. A call body is parsed at
@@ -460,15 +501,22 @@ func aliasDefine(m model, cmd slashCommand, argument string, kind aliasKind) (te
 	}
 	var entry aliasEntry
 	call := kind == aliasKindCall || (kind == aliasKindAuto && isCallAliasBody(body))
+	shell := kind == aliasKindShell || (kind == aliasKindAuto && !call && isShellAliasBody(body))
 	if kind == aliasKindCall && !isCallAliasBody(body) {
 		return m.aliasError("alias.callExpected")
 	}
-	if call {
+	if kind == aliasKindShell && !isShellAliasBody(body) {
+		return m.aliasError("alias.shellExpected")
+	}
+	switch {
+	case call:
 		if _, _, err := parseCallAlias(body); err != nil {
 			return m.aliasError("alias.badCall", name, err.Error())
 		}
 		entry.Call = body
-	} else {
+	case shell:
+		entry.Shell = body
+	default:
 		entry.Prompt = body
 	}
 	m.aliases[name] = entry
@@ -484,6 +532,12 @@ func aliasDefine(m model, cmd slashCommand, argument string, kind aliasKind) (te
 			return m, nil
 		}
 		return m, aliasCheckCmd(m.comp, name, tool)
+	}
+	if entry.Shell != "" {
+		// A shell alias names no harness tool, so the catalog probe is moot.
+		m.addBlock(blockMeta, t(m.loc, "alias.createdShell", name, entry.Shell))
+		m.syncViewport(true)
+		return m, nil
 	}
 	m.addBlock(blockMeta, t(m.loc, "alias.created", name, entry.Prompt))
 	m.syncViewport(true)
@@ -530,14 +584,18 @@ func (m model) aliasError(key string, vars ...string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// runAlias runs an alias: a call alias invokes its tool, a prompt alias sends
-// its stored prompt as a conversation turn, mirroring the Enter key's idle and
-// busy (steer) branches in main.go. Extra text typed after the alias name is
-// appended to a prompt (separated by a space) or supplied as the call's
-// positional arguments.
+// runAlias runs an alias: a call alias invokes its tool, a shell alias runs a
+// client-side shell escape, a prompt alias sends its stored prompt as a
+// conversation turn, mirroring the Enter key's idle and busy (steer) branches
+// in main.go. Extra text typed after the alias name is appended to a prompt
+// (separated by a space), supplied as the call's positional arguments, or
+// interpolated into the shell command line.
 func (m model) runAlias(name string, entry aliasEntry, extra string) (tea.Model, tea.Cmd) {
 	if entry.Call != "" {
 		return m.runAliasCall(name, entry.Call, extra)
+	}
+	if entry.Shell != "" {
+		return m.runAliasShell(name, entry.Shell, extra)
 	}
 	prompt := strings.TrimSpace(entry.Prompt)
 	if prompt == "" {
@@ -545,6 +603,14 @@ func (m model) runAlias(name string, entry aliasEntry, extra string) (tea.Model,
 	}
 	if extra = strings.TrimSpace(extra); extra != "" {
 		prompt += " " + extra
+	}
+	// The invocation never reaches main.go's Enter branch, so the @-reference
+	// footer that branch appends has to be appended here — but only when the
+	// input itself carried a reference, or every plain alias prompt would gain
+	// one (a stored prompt may contain an @ that is not a file). A call alias
+	// gets no footer: its body is a command line, not prose.
+	if len(fileRefsIn(extra)) > 0 {
+		prompt = m.resolveFileRefs(prompt)
 	}
 	if !m.connected {
 		m.contextNote = t(m.loc, "note.notConnected")
@@ -611,6 +677,41 @@ func (m model) runAliasCall(name, body, extra string) (tea.Model, tea.Cmd) {
 		}, &result)
 		return slashResultMsg{Name: name, Session: session, Result: result, Err: err}
 	}
+}
+
+// runAliasShell runs a shell alias: interpolate the invocation's arguments
+// into the stored command line, resolve @-references the way a prompt does,
+// and hand the result to the same shell escape a typed `!command` uses.
+//
+// Resolution happens here rather than in the shell, so `/code @AGENTS.md`
+// opens the workspace file and not a literal "@AGENTS.md" — that is the
+// point of the alias. A relative path is resolved against the shell's own
+// working directory (m.cwd, bang.go), so it needs no prefixing; only a bare
+// file name would, and a bare name is not a valid @-reference anyway
+// (fileRefExists requires it to resolve inside the workspace).
+func (m model) runAliasShell(name, body, extra string) (tea.Model, tea.Cmd) {
+	// Substitute even with no arguments: a bare `/code` against a body that
+	// names $1 must report the missing argument rather than run `$1` literally.
+	missing := 0
+	command := substituteAliasTokens(body, splitAliasArgs(extra), name, &missing)
+	if missing > 0 {
+		return m.aliasError("alias.callArgs", name, fmt.Sprintf("needs argument $%d", missing))
+	}
+	for _, ref := range fileRefsIn(command) {
+		// Same predicate the prompt path uses: an absolute reference stays as
+		// typed (fileRefExists rejects it anyway); a workspace one is replaced
+		// by its absolute path so no shell cwd can defeat it.
+		if !fileRefExists(m.compCwd(), ref) {
+			continue
+		}
+		abs := filepath.Join(m.compCwd(), filepath.FromSlash(ref))
+		command = strings.ReplaceAll(command, "@"+ref, abs)
+	}
+	cmd, ask, ok := shellEscape(command)
+	if !ok {
+		return m.aliasError("alias.badShell", name, command)
+	}
+	return m.shellEscapeStart(cmd, ask)
 }
 
 // aliasCheckMsg reports the async tool-existence probe for a freshly defined
