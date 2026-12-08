@@ -2821,6 +2821,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 		m.modelOverride = msg.Selected
+		if msg.Deferred {
+			// Accepted mid-turn: the running turn keeps its model, so the
+			// switch is honest only if we say when it lands.
+			m.addBlock(blockMeta, t(m.loc, "note.appliesNextTurn"))
+		}
 		if msg.ProviderChanged {
 			m.providerOverride = msg.SelectedProvider
 		}
