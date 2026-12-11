@@ -348,6 +348,10 @@ type modelActionMsg struct {
 	Runtime          runtimeResolution
 	Warning          string
 	Err              error
+	// Deferred marks a selection accepted while a turn was running: the
+	// running turn keeps its model, and the new one applies from the next
+	// turn on (core's reply says appliesTo=next-turn).
+	Deferred bool
 }
 
 // providerBusEventMsg signals a change on ev.provider.>; the client refreshes
@@ -1187,23 +1191,42 @@ type thinkingEffortMsg struct {
 	Session string
 	Effort  string
 	Err     error
+	// Deferred marks a change accepted while a turn was running: core applies
+	// it from the next turn on (its reply says appliesTo=next-turn).
+	Deferred bool
 }
 
 // setConversationThinkingCmd persists the conversation's thinking-effort
 // selection through the session runner (model-only call: no inference).
+//
+// Applied mid-turn it is honoured, not refused: core serves the live controls
+// from its mid-turn pump and reports appliesTo=next-turn, because a running
+// turn cannot adopt a new effort (its request already carries the old one).
+// The retry loop is the fallback for the controls core still refuses — and for
+// an older harness that answers "busy" — so a change never silently fails
+// against a turn that is about to finish anyway.
 func setConversationThinkingCmd(comp *sdk.Component, session, effort string) tea.Cmd {
 	return func() tea.Msg {
 		var response struct {
 			OK             bool   `json:"ok"`
 			ThinkingEffort string `json:"thinkingEffort"`
+			AppliesTo      string `json:"appliesTo"`
 		}
-		err := requestInto(comp, "core", "session", map[string]any{
-			"sessionId": session, "thinking": effort,
-		}, &response)
-		if err == nil && !response.OK {
-			err = fmt.Errorf("thinking effort selection failed")
+		for attempt := 0; attempt < 20; attempt++ {
+			err := requestInto(comp, "core", "session", map[string]any{
+				"sessionId": session, "thinking": effort,
+			}, &response)
+			if err != nil && strings.Contains(err.Error(), "the conversation is mid-turn") {
+				time.Sleep(100 * time.Millisecond) // done event precedes runner idle
+				continue
+			}
+			if err == nil && !response.OK {
+				err = fmt.Errorf("thinking effort selection failed")
+			}
+			return thinkingEffortMsg{Session: session, Effort: effort, Err: err,
+				Deferred: response.AppliesTo == "next-turn"}
 		}
-		return thinkingEffortMsg{Session: session, Effort: effort, Err: err}
+		return thinkingEffortMsg{Session: session, Effort: effort, Err: errMidTurn}
 	}
 }
 
@@ -1248,6 +1271,7 @@ func setConversationModelCmd(comp *sdk.Component, session, selected, previous st
 			Context        int    `json:"context"`
 			ContextSource  string `json:"contextSource"`
 			Warning        string `json:"warning"`
+			AppliesTo      string `json:"appliesTo"`
 		}
 		err := requestInto(comp, "core", "session", map[string]any{
 			"sessionId": session,

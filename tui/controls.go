@@ -257,7 +257,8 @@ func localApprovals(m model, cmd slashCommand, argument string) (tea.Model, tea.
 				map[string]any{"sessionId": session}, &response); err != nil {
 				return slashResultMsg{Name: "approvals", Session: session, Err: err}
 			}
-			return approvalsModeMsg{Session: session, Mode: response.Approvals}
+			return approvalsModeMsg{Session: session, Mode: response.Approvals,
+				Readback: true}
 		}
 	case "ask", "auto":
 		m.setAutoApproveAllLocal(m.session, mode == "auto")

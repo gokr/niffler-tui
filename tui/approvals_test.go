@@ -165,7 +165,7 @@ func TestApprovalBoxReportsAllMode(tt *testing.T) {
 		req: approvalRequest{id: "d1", tool: "bash", sessionID: "sess-1"},
 	})
 	m.setAutoApproveAllLocal("sess-1", true)
-	if box := m.approvalBox(); !strings.Contains(box, t(LocaleEN, "approval.allOn")) {
+	if box := m.approvalBox(); !strings.Contains(box, tr(LocaleEN, "approval.allOn")) {
 		tt.Fatalf("box does not report approve-all: %q", box)
 	}
 }
@@ -540,4 +540,71 @@ func TestApprovalWheelScrollsExpandedArguments(tst *testing.T) {
 	if back := updated.(model); back.approvalScroll >= got.approvalScroll {
 		tst.Fatalf("wheel up did not scroll back: %d → %d", got.approvalScroll, back.approvalScroll)
 	}
+}
+
+// blockTexts returns every block's text, oldest first (test helper).
+func (m *model) blockTexts() []string {
+	var out []string
+	for _, b := range m.blocks {
+		out = append(out, b.text)
+	}
+	return out
+}
+
+// hasBlockText reports whether any block contains want.
+func (m *model) hasBlockText(want string) bool {
+	for _, b := range m.blocks {
+		if strings.Contains(b.text, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// A bare /approvals readback must REPORT the mode, never announce a change:
+// the "now grants every gated tool" line is the one a human has to be able to
+// trust, and printing it for a conversation that was already "auto" made a
+// mere look read as "something turned the gate off".
+func TestApprovalsReadbackAnnouncesNoChange(t *testing.T) {
+	m := newTestModel()
+	m.session = "sess-1"
+	m.applyApprovalsMode(approvalsModeMsg{Session: "sess-1", Mode: "auto",
+		Readback: true})
+	if !m.isAutoApproved("sess-1", "bash") {
+		t.Fatal("readback 'auto' did not arm the local flag")
+	}
+	if m.hasBlockText(tr(LocaleEN, "note.approvalsAuto")) {
+		t.Fatal("a readback announced a change")
+	}
+	if !m.hasBlockText(tr(LocaleEN, "note.approvalsState", "auto")) {
+		t.Fatalf("readback did not report the mode: %v", m.blockTexts())
+	}
+}
+
+// Setting a mode the conversation already had is not a change either.
+func TestApprovalsResetOfSameModeAnnouncesNoChange(t *testing.T) {
+	m := newTestModel()
+	m.session = "sess-1"
+	m.setAutoApproveAllLocal("sess-1", true)
+	m.applyApprovalsMode(approvalsModeMsg{Session: "sess-1", Mode: "auto"})
+	if m.hasBlockText(tr(LocaleEN, "note.approvalsAuto")) {
+		t.Fatal("re-setting an unchanged mode announced a change")
+	}
+}
+
+// The real transition still says so, because that is the message whose absence
+// would let a silent grant slip by.
+func TestApprovalsChangeIsAnnounced(t *testing.T) {
+	m := newTestModel()
+	m.session = "sess-1"
+	m.applyApprovalsMode(approvalsModeMsg{Session: "sess-1", Mode: "auto"})
+	if !m.hasBlockText(tr(LocaleEN, "note.approvalsAuto")) {
+		t.Fatalf("a real change was not announced: %v", m.blockTexts())
+	}
+}
+
+// tr translates a message key. Named apart from t() because these cases take
+// *testing.T as `t`, which shadows the package function.
+func tr(loc Locale, key string, vars ...string) string {
+	return t(loc, key, vars...)
 }

@@ -141,6 +141,13 @@ type approvalsModeMsg struct {
 	Session string
 	Mode    string // "auto", or "" for ask
 	Err     error
+	// Readback marks a bare `/approvals` (and any other pure READ of the mode)
+	// as opposed to a change. Without it a readback ran through the same
+	// announcement as a set, so simply looking at a conversation that was
+	// already "auto" printed "this conversation now grants every gated tool"
+	// — reading state reads as changing it, and the one message a human must
+	// be able to trust ("something turned the gate off") becomes noise.
+	Readback bool
 }
 
 // answerApprovalAll grants the request on screen and every other request
@@ -241,14 +248,33 @@ func (m *model) applyApprovalsMode(msg approvalsModeMsg) tea.Cmd {
 		}
 		return nil
 	}
+	previous := m.autoAll[msg.Session]
 	m.setAutoApproveAllLocal(msg.Session, msg.Mode == "auto")
 	if msg.Session != m.session {
 		return nil
 	}
+	if msg.Readback {
+		// A read reports state; it never claims a change.
+		m.addBlock(blockMeta, t(m.loc, "note.approvalsState",
+			valueOr(msg.Mode, "ask")))
+		m.syncViewport(true)
+		return nil
+	}
 	if msg.Mode == "auto" {
-		m.addBlock(blockMeta, t(m.loc, "note.approvalsAuto"))
+		if previous {
+			// Already on (a re-set, or a deferred save that finally landed):
+			// saying "now grants" would blame this keystroke for a state that
+			// predates it.
+			m.addBlock(blockMeta, t(m.loc, "note.approvalsState", "auto"))
+		} else {
+			m.addBlock(blockMeta, t(m.loc, "note.approvalsAuto"))
+		}
 	} else {
-		m.addBlock(blockMeta, t(m.loc, "note.approvalsAsk"))
+		if !previous {
+			m.addBlock(blockMeta, t(m.loc, "note.approvalsState", "ask"))
+		} else {
+			m.addBlock(blockMeta, t(m.loc, "note.approvalsAsk"))
+		}
 	}
 	m.syncViewport(true)
 	return nil
