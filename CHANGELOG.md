@@ -6,6 +6,12 @@ project aims for [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.1] — 2026-12-11
+
+Paired harness: Niffler **0.7.0**.
+
+### Added
+
 - `/plugin` opens an installed-package picker with a browsable catalog. Select
   a package to review and confirm install, update/repair, or removal. Mutations
   go through the conversation's normal approval gate. It replaces the plugins
@@ -14,6 +20,40 @@ project aims for [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   removed in the same window — a built-in only shadows a registered command of
   the same name, so `/plugins` used to sit next to `/plugin` in the command
   list. The tools behind them are unchanged.
+- **An alias can be a shell command.** `/alias add code !code $1` binds the
+  same client-side shell escape as a typed `!command`; `/alias shell` makes the
+  choice explicit and `/alias prompt` disambiguates a body that starts with a
+  marker. The body may use `$1`…`$9`, `$*`, `$0` and `$$`, and unset
+  positionals expand to empty so a shell default such as `${1:-.}` works. `@`
+  references resolve to real workspace paths (with quoting for spaces), Tab
+  completes them inside command aliases, and the stored form is
+  `{"shell": "…"}` beside the existing prompt and `{"call": …}` forms.
+- **Model and thinking changes can land while a turn is running.** Against a
+  0.7.0 harness, the client retries the call while the turn finishes and, when
+  core accepts it mid-turn, reports that it applies to the next turn rather
+  than implying the running request changed. An older harness keeps the
+  previous retry-on-`busy` behaviour.
+
+### Fixed
+
+- **A bare `/approvals` readback no longer announces a change.** Reading a
+  conversation that was already `auto` printed "this conversation now grants
+  every gated tool", which read as a silent grant; nothing had changed. A read
+  and a no-op re-set now report the current mode, while a real transition is
+  still announced.
+- **Slash commands honour a tool's declared transport budget.** `/doctor` gave
+  up after the flat 10 s control timeout while core was still collecting a
+  self-test that legitimately takes longer. The TUI now reads core's
+  `toolTimeouts` table and waits at least the declared budget (never less than
+  the old timeout), falling back cleanly on an older core.
+- **`/worktree add` leaves no half-created tree behind.** A fork or workspace
+  selection failure now removes the tree and branch it just created and says
+  so; a fork with no completed history becomes the equivalent move instead of
+  failing. If a later step fails after a fork was created, the message names
+  the child rather than silently abandoning it.
+- **A first turn is never replayed after a missing reply.** The client used to
+  retry a new conversation's turn without its workspace pin, which could run
+  the turn twice when only the reply was lost. It now sends the turn once.
 
 ## [0.11.0] — 2026-11-24
 
