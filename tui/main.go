@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -2247,6 +2248,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.models = msg.Models
 			m.modelsCatalog = msg.Catalog
+			if msg.Truncated {
+				m.contextNote = t(m.loc, "note.modelsTruncated", strconv.Itoa(len(msg.Models)), strconv.Itoa(msg.Total))
+			}
 			if m.mode == modeModels {
 				m.openModelSelector()
 			}
@@ -2264,6 +2268,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.allModelsKey = msg.Key
 		if len(msg.Errs) > 0 {
 			m.contextNote = strings.Join(msg.Errs, "; ")
+		} else if len(msg.Truncated) > 0 {
+			m.contextNote = t(m.loc, "note.modelsTruncatedProviders", strings.Join(msg.Truncated, ", "))
 		}
 		if m.mode == modeModels {
 			m.openModelSelector()

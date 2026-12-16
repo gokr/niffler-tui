@@ -218,8 +218,28 @@ type modelSummary struct {
 	ReleaseDate string `json:"release_date"`
 }
 
+// modelsListLimit is the page size the picker asks models_list for. A
+// provider's live catalog (an x-models-source plugin such as Opper publishes
+// ~1,500 chat ids) does not fit the old 500-row page, and the picker asks for
+// one page with no cursor: anything past the limit vanished silently. The
+// models component accepts up to 5000, and still reports `truncated: true`
+// when a reply cannot fit the bus payload.
+const modelsListLimit = 5000
+
 type modelsResponse struct {
 	Models []modelSummary `json:"models"`
+	// Count/Total/Truncated report whether this page holds the whole match:
+	// Count is the rows returned, Total the rows matching the filter before
+	// the limit, Truncated set when the reply was byte-trimmed.
+	Count     int  `json:"count"`
+	Total     int  `json:"total"`
+	Truncated bool `json:"truncated"`
+}
+
+// incomplete reports whether the page lost rows: either the server returned
+// fewer than the total match, or it trimmed the reply to fit the wire.
+func (r modelsResponse) incomplete() bool {
+	return r.Truncated || (r.Total > 0 && r.Count > 0 && r.Count < r.Total)
 }
 
 type conversationState struct {
@@ -300,7 +320,13 @@ type catalogProvidersMsg struct {
 type modelsLoadedMsg struct {
 	Catalog string
 	Models  []modelSummary
-	Err     error
+	// Total is the number of models matching the picker's filter before the
+	// page limit, and Truncated is true when the page lost rows (limit hit or
+	// the reply was byte-trimmed). The picker shows a note instead of silently
+	// presenting an incomplete list.
+	Total     int
+	Truncated bool
+	Err       error
 }
 
 // modelCandidate is one model belonging to one configured provider. The
@@ -319,6 +345,9 @@ type allModelsMsg struct {
 	Key   string
 	Items []modelCandidate
 	Errs  []string
+	// Truncated names the providers whose model page was incomplete (the
+	// server reported fewer rows than the total, or byte-trimmed the reply).
+	Truncated []string
 }
 
 type providerActionMsg struct {
@@ -1026,9 +1055,10 @@ func loadModelsCmd(comp *sdk.Component, catalog string) tea.Cmd {
 		var response modelsResponse
 		err := requestInto(comp, "models", "models_list", map[string]any{
 			"provider": catalog, "status": "active", "input": "text",
-			"toolCall": true, "limit": 500,
+			"toolCall": true, "limit": modelsListLimit,
 		}, &response)
-		return modelsLoadedMsg{Catalog: catalog, Models: response.Models, Err: err}
+		return modelsLoadedMsg{Catalog: catalog, Models: response.Models, Err: err,
+			Total: response.Total, Truncated: response.incomplete()}
 	}
 }
 
@@ -1088,6 +1118,7 @@ func loadAllModelsCmd(comp *sdk.Component, providers []providerSummary, status p
 	return func() tea.Msg {
 		var items []modelCandidate
 		var errs []string
+		var truncated []string
 		added := map[string]bool{}
 		appendOne := func(provider string, summary modelSummary, served bool) {
 			if summary.ID == "" {
@@ -1107,10 +1138,13 @@ func loadAllModelsCmd(comp *sdk.Component, providers []providerSummary, status p
 				var response modelsResponse
 				if err := requestInto(comp, "models", "models_list", map[string]any{
 					"provider": t.catalog, "status": "active", "input": "text",
-					"toolCall": true, "limit": 500,
+					"toolCall": true, "limit": modelsListLimit,
 				}, &response); err != nil {
 					errs = append(errs, t.nick+": "+err.Error())
 					continue
+				}
+				if response.incomplete() {
+					truncated = append(truncated, t.nick)
 				}
 				for _, summary := range response.Models {
 					appendOne(t.nick, summary, false)
@@ -1140,7 +1174,7 @@ func loadAllModelsCmd(comp *sdk.Component, providers []providerSummary, status p
 			}
 			return items[i].ID < items[j].ID
 		})
-		return allModelsMsg{Key: key, Items: items, Errs: errs}
+		return allModelsMsg{Key: key, Items: items, Errs: errs, Truncated: truncated}
 	}
 }
 

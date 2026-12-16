@@ -6,6 +6,17 @@ project aims for [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The `/model` picker no longer drops models past the 500th id.** It asked
+  `models_list` for a single page of 500 with no cursor, so a provider whose
+  live catalog is larger (an Opper-sized `x-models-source` patch carries
+  ~1,500 chat ids) silently lost every id sorted after the 500th — e.g.
+  `mistral-large-4`. The page size is now `modelsListLimit` (5000, the
+  harness's new `models_list` ceiling), and a reply that still lost rows
+  (`count < total` or `truncated: true`) shows a note telling the user to type
+  to filter instead of presenting the list as complete.
+
 ## [0.11.1] — 2026-12-11
 
 Paired harness: Niffler **0.7.0**.
