@@ -239,7 +239,13 @@ Local commands are handled by the TUI and are never sent to the model:
   it also grants the requests already queued for that conversation. It covers
   program-shaped calls too, which the per-tool `a` deliberately does not — so
   the widest grant needs the extra keypress. `a` keeps its narrower meaning
-  (always allow *this* tool for this session). The modal never grows past the
+  (always allow *this* tool for this session). Findings the harness produced
+  about the call (a pre-tool hook's `ask` reason, and the tool component's own
+  pre-approval advisories — e.g. a skill's invisible characters or a
+  nonexistent `npx` package) appear as a capped `! hook:` / `! advisory:`
+  block above the arguments, so you see them before the verdict instead of
+  only in the transcript afterwards; with none, the modal is unchanged. The
+  modal never grows past the
   terminal: arguments longer than the space left are clipped to a short
   preview, and `v` opens the full block in place, scrolled with
   `up`/`down`/`pgup`/`pgdn`/`home`/`end` or the mouse wheel and closed again

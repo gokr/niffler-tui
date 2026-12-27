@@ -6,6 +6,20 @@ project aims for [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **The approval modal shows pre-verdict findings.** A gated call's own
+  component can now report what its advisory read found about the call before
+  you answer (`x-harness.advisory` → the approval request's `advisories`
+  array, paired with the harness's new pre-approval advisory seam), and a
+  pre-tool hook's `ask` reason (`hookReason`, which core has sent since the
+  hook gate landed and the modal ignored until now) rides the same block. The
+  modal renders a capped `! hook: …` / `! advisory: <kind> — <detail>` block
+  above the arguments, in the theme's warning accent; with no findings the
+  modal is unchanged. Row budgeting counts the block, so a long advisory list
+  can never push the keys or the tool name off the screen — the overflow is
+  named instead.
+
 ### Fixed
 
 - **The `/model` picker no longer drops models past the 500th id.** It asked

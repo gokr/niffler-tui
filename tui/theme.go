@@ -717,6 +717,7 @@ func applyTheme(name string) bool {
 		BorderForeground(lipgloss.Color(th.approval)).
 		Padding(1, 2)
 	approvalTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.approval))
+	approvalWarnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(th.barWarn))
 	badgeBgStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.badgeBg))
 	badgeAgentStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.badgeAgent))
 	return true

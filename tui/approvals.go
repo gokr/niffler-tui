@@ -33,6 +33,12 @@ const (
 	// approvalHeadRows is the fixed part above the argument block: title,
 	// intro line, blank separator and the tool name.
 	approvalHeadRows = 4
+	// approvalAdvisoryRows caps the context lines (hook reason + advisories)
+	// the modal shows before the argument block: the human has to see the
+	// tool, the keys and at least part of the arguments, so a long finding
+	// list cannot push the decision off the screen. "v" still opens the full
+	// argument block; the summary line names the total.
+	approvalAdvisoryRows = 5
 )
 
 // approvalRequest is one queued human-gate prompt.
@@ -41,6 +47,22 @@ type approvalRequest struct {
 	tool      string
 	args      json.RawMessage
 	sessionID string
+	// hookReason is why a pre-tool hook asked for a human (core's
+	// "hookReason" on the same request, docs/WIRE.md "Hook preflight"). Like
+	// advisories it is context for the verdict, never part of it.
+	hookReason string
+	// advisories are pre-approval findings from the tool's own component
+	// (x-harness.advisory, docs/WIRE.md "Advisory warnings on tool results"):
+	// what the advisory read found about THIS call before the human answers.
+	advisories []approvalAdvisory
+}
+
+// approvalAdvisory is one advisory finding: kind, a readable detail and the
+// line it was seen on (0 when not line-specific).
+type approvalAdvisory struct {
+	Kind   string `json:"kind"`
+	Detail string `json:"detail"`
+	Line   int    `json:"line"`
 }
 
 // approvalEventMsg delivers a gate request seen on the bus. directed marks
@@ -60,16 +82,19 @@ type approvalResolvedMsg struct {
 // payload. Empty when the payload is not a well-formed request.
 func parseApprovalPayload(payload json.RawMessage) (approvalRequest, bool) {
 	var p struct {
-		ID        string          `json:"id"`
-		Tool      string          `json:"tool"`
-		Args      json.RawMessage `json:"args"`
-		SessionID string          `json:"sessionId"`
+		ID         string             `json:"id"`
+		Tool       string             `json:"tool"`
+		Args       json.RawMessage    `json:"args"`
+		SessionID  string             `json:"sessionId"`
+		HookReason string             `json:"hookReason"`
+		Advisories []approvalAdvisory `json:"advisories"`
 	}
 	if err := json.Unmarshal(payload, &p); err != nil || p.ID == "" || p.Tool == "" {
 		return approvalRequest{}, false
 	}
 	return approvalRequest{id: p.ID, tool: p.Tool, args: p.Args,
-		sessionID: p.SessionID}, true
+		sessionID: p.SessionID, hookReason: p.HookReason,
+		advisories: p.Advisories}, true
 }
 
 // applyApprovalEvent runs in Update: auto-approved tools are answered
@@ -365,6 +390,11 @@ var (
 				Padding(1, 2)
 	approvalTitleStyle = lipgloss.NewStyle().Bold(true).
 				Foreground(lipgloss.Color("3"))
+	// approvalWarnStyle paints the hook/advisory context lines: the same
+	// warning accent the context gauge uses, so they read as "look at this"
+	// without the alarm of the error color. applyTheme overwrites both from
+	// the active theme.
+	approvalWarnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 )
 
 // approvalBoxWidth keeps the modal readable on a wide terminal and inside a
@@ -412,6 +442,38 @@ func (m model) clampToView(text string) string {
 		return clampLines(text, width)
 	}
 	return text
+}
+
+// approvalContextLines is the pre-verdict context: the hook's reason (when a
+// pre-tool hook asked for a human) and the component's pre-approval advisory
+// findings. They sit between the tool name and the arguments because that is
+// where a reader looks before answering; nothing here decides anything.
+func (m model) approvalContextLines(req approvalRequest) []string {
+	var lines []string
+	if req.hookReason != "" {
+		lines = append(lines, "! hook: "+req.hookReason)
+	}
+	for _, a := range req.advisories {
+		text := "! advisory: " + a.Kind
+		if a.Detail != "" {
+			text += " — " + a.Detail
+		}
+		lines = append(lines, text)
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	width := m.approvalContentWidth()
+	var wrapped []string
+	for _, l := range lines {
+		wrapped = append(wrapped, strings.Split(clampLines(l, width), "\n")...)
+	}
+	if len(wrapped) > approvalAdvisoryRows {
+		rest := len(wrapped) - (approvalAdvisoryRows - 1)
+		wrapped = wrapped[:approvalAdvisoryRows-1]
+		wrapped = append(wrapped, fmt.Sprintf("… and %d more advisory line(s)", rest))
+	}
+	return wrapped
 }
 
 // approvalArgsLines is the pretty-printed argument block split into rows that
@@ -488,7 +550,7 @@ func (m model) approvalOverflows(req approvalRequest) bool {
 	if rows == 0 {
 		return false
 	}
-	return approvalHeadRows+len(m.approvalTail(req))+len(m.approvalArgsLines(req)) > rows
+	return approvalHeadRows+len(m.approvalContextLines(req))+len(m.approvalTail(req))+len(m.approvalArgsLines(req)) > rows
 }
 
 // approvalScrollLegend is the line under the expanded view: which rows of the
@@ -503,7 +565,7 @@ func (m model) approvalScrollLegend(start, end, total int) string {
 func (m model) approvalWindow(req approvalRequest) (window, total int) {
 	total = len(m.approvalArgsLines(req))
 	rows := m.approvalContentRows(m.approvalHint(req))
-	window = rows - approvalHeadRows - len(m.approvalTail(req))
+	window = rows - approvalHeadRows - len(m.approvalContextLines(req)) - len(m.approvalTail(req))
 	if rows == 0 || window >= total {
 		window = total
 	}
@@ -620,7 +682,8 @@ func (m *model) approvalBox() string {
 	lines := m.approvalArgsLines(req)
 	tail := m.approvalTail(req)
 	hint := m.approvalHint(req)
-	base := approvalHeadRows + len(tail)
+	context := m.approvalContextLines(req)
+	base := approvalHeadRows + len(context) + len(tail)
 
 	visible := len(lines)
 	clipped := false
@@ -644,6 +707,9 @@ func (m *model) approvalBox() string {
 		"A tool call with x-harness.approval is waiting for your ok:",
 		"",
 		clampLines(toolStyle.Render(req.tool), m.approvalContentWidth()),
+	}
+	for _, line := range context {
+		body = append(body, approvalWarnStyle.Render(line))
 	}
 
 	if m.approvalExpanded && clipped {
