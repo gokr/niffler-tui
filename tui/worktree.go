@@ -470,10 +470,21 @@ func localWorktree(m model, cmd slashCommand, argument string) (tea.Model, tea.C
 	return m, worktreeCommand(m.comp, m.session, m.cwd, action, name, explicitFork, m.grantedRoots)
 }
 
+// forkTimeout is the budget for agent_fork inside /worktree add. Unlike the
+// other control calls it is not a control call at all: it copies the whole
+// completed transcript into a peer conversation (one transaction per batch of
+// messages). On a long conversation that can be tens of seconds, so the 10 s
+// control norm is the wrong budget — giving up early removed the tree while
+// the fork kept going server-side, leaving an orphan conversation behind.
+const forkTimeout = 5 * time.Minute
+
 func worktreeCommand(comp *sdk.Component, session, cwd, action, name string,
 	explicitFork bool, granted []string) tea.Cmd {
 	return worktreeCommandWith(session, cwd, action, name, explicitFork,
 		func(component, tool string, args map[string]any, out any) error {
+			if component == "agent" && tool == "agent_fork" {
+				return requestIntoTimeout(comp, component, tool, args, out, forkTimeout)
+			}
 			return requestInto(comp, component, tool, args, out)
 		}, func(session, tool string, args map[string]any, out any) error {
 			return worktreeInvoke(comp, session, tool, args, out)

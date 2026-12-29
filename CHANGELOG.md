@@ -22,6 +22,15 @@ project aims for [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`/worktree add` no longer gives up on the fork after 10 seconds.** The
+  `agent_fork` call that seeds a peer conversation from the completed
+  transcript ran under the 10 s control-call budget, so on a long
+  conversation (where the copy takes tens of seconds) the client timed out,
+  removed the freshly created worktree and branch, and reported the tree
+  "was removed again" while the fork kept going server-side and left an
+  orphan conversation behind. It now gets a 5-minute budget — the fork is a
+  bulk copy, not a control call (paired with the harness's batched store
+  `put_many`, which cut the copy from ~90 s to a couple of seconds).
 - **The `/model` picker no longer drops models past the 500th id.** It asked
   `models_list` for a single page of 500 with no cursor, so a provider whose
   live catalog is larger (an Opper-sized `x-models-source` patch carries
