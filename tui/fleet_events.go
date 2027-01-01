@@ -101,6 +101,22 @@ func bindInstanceEvents(ctx context.Context, comp *sdk.Component, gate *sessionE
 		}
 		send(providerBusEventMsg{Changed: changed})
 	})
+	// The advisory peer's own announcements (ev.expert.follow/unfollow/steer):
+	// a human feed so the developer sees the expert kick in, its chip in the
+	// header and what it steered. Never acknowledged on the harness side.
+	comp.On("ev.expert.>", func(_ *sdk.Component, subject string, payload json.RawMessage) {
+		if send == nil {
+			return
+		}
+		var ev expertEventMsg
+		if json.Unmarshal(payload, &ev) == nil && ev.SessionID != "" {
+			parts := strings.Split(subject, ".")
+			if ev.Kind == "" && len(parts) >= 3 {
+				ev.Kind = parts[len(parts)-1]
+			}
+			send(ev)
+		}
+	})
 	comp.On("ev.models.updated", func(_ *sdk.Component, _ string, _ json.RawMessage) {
 		if send != nil {
 			send(modelsCatalogUpdatedMsg{})

@@ -198,6 +198,27 @@ type sessionEventMsg struct {
 	event sessionEvent
 }
 
+// expertEventMsg is the expert component's own announcement that the advisory
+// peer kicked in (ev.expert.follow/unfollow/steer). It is a human feed, never
+// a conversation message: the TUI shows it so the developer knows the peer is
+// now watching the conversation.
+type expertEventMsg struct {
+	Kind      string `json:"kind"`
+	SessionID string `json:"sessionId"`
+	Auto      bool   `json:"auto"`
+	Reason    string `json:"reason"`
+	Content   string `json:"content"`
+}
+
+// expertState is what the TUI knows about the advisory peer for the shown
+// conversation: whether it is following (and whether it armed itself), and
+// the last event it announced.
+type expertState struct {
+	following bool
+	auto      bool
+	note      string
+}
+
 // sessionTokenFlushEvery bounds how often merged token frames reach the UI
 // queue during a heavy stream: the wire can carry hundreds of token frames
 // per second and the renderer coalesces painting anyway, so one merged event
@@ -629,6 +650,10 @@ type model struct {
 	usageCache     map[string]usageTotals
 	contextNote    string
 	controlPending bool
+	// expert mirrors the advisory peer's announcements for this conversation
+	// (ev.expert.*): the header chip and the activity note show when it
+	// kicked in and when it steered.
+	expert expertState
 
 	// ask is the pending "?/command" ask (ask.go): the local command whose
 	// output should be handed to the model once it has been rendered.
@@ -2916,6 +2941,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, cmd)
 		}
 
+	case expertEventMsg:
+		if msg.SessionID != m.session {
+			break
+		}
+		switch msg.Kind {
+		case "follow":
+			m.expert.following = true
+			m.expert.auto = msg.Auto
+			who := "expert following"
+			if msg.Auto {
+				who = "expert following (auto)"
+			}
+			m.expert.note = who
+			m.contextNote = who
+		case "unfollow":
+			m.expert = expertState{note: "expert stopped following"}
+			m.contextNote = m.expert.note
+		case "steer":
+			m.expert.note = "expert steered"
+			m.contextNote = "expert steered the model — " + msg.Content
+		}
+
 	case sessionEventMsg:
 		if msg.event.SessionID == m.session {
 			cmds = append(cmds, m.applySessionEvent(msg))
@@ -3687,7 +3734,15 @@ func (m model) View() tea.View {
 	if m.agent != "" {
 		agentChip = agentStyle.Render(t(m.loc, "chip.agent", m.agent)) + headerSep
 	}
-	headerLine := header + headerSep + thinkChip + headerSep + toolChip + headerSep + effortChip + headerSep + agentChip + runtimeLine
+	expertChip := ""
+	if m.expert.following {
+		label := t(m.loc, "chip.expert")
+		if m.expert.auto {
+			label = t(m.loc, "chip.expertAuto")
+		}
+		expertChip = agentStyle.Render(label) + headerSep
+	}
+	headerLine := header + headerSep + thinkChip + headerSep + toolChip + headerSep + effortChip + headerSep + agentChip + expertChip + runtimeLine
 	// Even a normal session id plus four chips can outgrow a narrow terminal.
 	// The viewport reserves the last column; the header must honor it too or
 	// its implicit terminal wrap shifts every row, including the bottom status.
