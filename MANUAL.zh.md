@@ -93,6 +93,9 @@
   修订号，因此并发修改会显示为冲突而不是丢失更新。密钥显示为 `set`/`unset`，客户端
   从不持有其值；只读项会被标记；所有者未运行的配置域会列出原因，而不是在提交时才失败。
   表单由各声明的 schema 生成，新所有者无需修改客户端。
+
+- `/expert [on|off|auto on|off|status|config]` — 顾问对等体（harness 的 `expert` 组件）。`on` 为本对话开启跟随（`expert_follow`，需审批），`off` 停止跟随（`expert_unfollow`）——此退出会被自动跟随跨重启遵守。`auto on|off` 切换全局 `expert.follow` 设置（等同 `/config expert.follow`：裁判模型/提供商、`minToolCalls`、`maxFollows`、`skipPrefixes`）。不带参数的 `/expert` 显示本对话是否被跟随、自动设置、裁判模型和计数器；跟随期间头部显示 `expert:auto` / `expert:following`。
+
 - `/processes` — 管理由 bash 的 run_in_background 或 process_start 启动的开发服务、监视器等后台进程。运行时状态栏显示 `bg N`；Enter 预览输出尾部但不改变模型的读取游标，d 经两步确认后终止进程。
 - `/tasks`（`/inbox`）— 舰队收件箱：你提交给远程 Niffler 的任务，及其生命周期状态与（结算后的）有界结论。`/tasks <jobId>` 打开单个任务的报告；该读取需要对方应答，因此实例离线时会显示「详情不可用」，而结论仍留在收件箱中。这是一次本地读取，因此即使实例已下线或消失，任务仍会显示它曾报告的内容；详情由 `fleet_task_result` 获取，需要对方在线。连接期间到达的结算只在状态栏提示，不会抢占视图。未读标记只属于你，保存在客户端自身状态中，绝不发送给 harness，因此不会确认模型的任何通知。首次连接会把已有历史作为基线，而不是全部显示为新消息。
 - `/status` — 显示实际提供商、模型、上下文来源和用量。

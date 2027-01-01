@@ -191,6 +191,17 @@ Local commands are handled by the TUI and are never sent to the model:
   the client; read-only fields are marked; a domain whose owner is not running
   is listed with that reason rather than failing on submit. The form is built
   from each declaration's schema, so a new owner needs no client change.
+
+- `/expert [on|off|auto on|off|status|config]` — the advisory peer (the harness's
+  `expert` component). `on` arms a follow for THIS conversation (`expert_follow`,
+  approval-gated), `off` stops it (`expert_unfollow`) — an opt-out that automatic
+  following respects across restarts. `auto on|off` flips the harness-wide
+  `expert.follow` setting (the same domain `/config expert.follow` edits: judge
+  model/provider, `minToolCalls`, `maxFollows`, `skipPrefixes`). A bare `/expert`
+  prints whether this conversation is followed, the auto setting, the judge
+  model and the counters; the header shows `expert:auto` / `expert:following`
+  while the peer is watching.
+
 - `/processes` — show and manage background processes (dev servers, watchers
   started via bash's run_in_background or process_start): a status-line
   `bg N` badge while anything runs, enter peeks the output tail without

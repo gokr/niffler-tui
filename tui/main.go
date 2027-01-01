@@ -2572,6 +2572,45 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.openConfigFieldSelector()
 
+	case expertControlMsg:
+		m.controlPending = false
+		if msg.err != nil {
+			m.contextNote = msg.err.Error()
+			m.addBlock(blockError, "expert: "+msg.err.Error())
+			m.syncViewport(true)
+			break
+		}
+		if msg.action == "on" {
+			m.expert.following = true
+			m.expert.auto = false
+			m.contextNote = t(m.loc, "expert.armed")
+			m.addBlock(blockMeta, t(m.loc, "expert.armed"))
+		} else {
+			m.expert = expertState{note: t(m.loc, "expert.disarmed")}
+			m.contextNote = t(m.loc, "expert.disarmed")
+			m.addBlock(blockMeta, t(m.loc, "expert.disarmed"))
+		}
+		m.syncViewport(true)
+
+	case expertStatusMsg:
+		m.applyExpertStatusMsg(msg)
+
+	case expertAutoMsg:
+		m.controlPending = false
+		if msg.err != nil {
+			m.contextNote = t(m.loc, "expert.autoFailed", msg.err.Error())
+			m.addBlock(blockError, t(m.loc, "expert.autoFailed", msg.err.Error()))
+			m.syncViewport(true)
+			break
+		}
+		state := "off"
+		if msg.auto {
+			state = "on"
+		}
+		m.contextNote = t(m.loc, "expert.autoSaved", state)
+		m.addBlock(blockMeta, t(m.loc, "expert.autoSaved", state))
+		m.syncViewport(true)
+
 	case configAppliedMsg:
 		m.controlPending = false
 		if msg.Err != nil {

@@ -208,6 +208,14 @@ func builtinSlashCommands() []slashCommand {
 			{Name: "path", Kind: "string", Description: "optional output path, relative to the conversation workspace"},
 		}},
 		{Name: "compact", Description: "compact this conversation now: replace older history with a checkpoint", builtin: true, run: localCompact},
+		// /expert is the human's side of the advisory peer (expert.go): arm or
+		// stop a follow for THIS conversation (/expert on|off), turn automatic
+		// following on or off (/expert auto on|off), or read the state; a bare
+		// /expert is the readout, /expert config opens the settings domain.
+		{Name: "expert", Description: "advisory peer: on/off for this conversation, auto on/off, status, config", builtin: true, run: localExpert, subcommands: expertSubcommands, Params: []slashParam{
+			{Name: "subcommand", Kind: "enum", Values: subcommandNames(expertSubcommands)},
+			{Name: "state", Kind: "enum", Values: []string{"on", "off"}, Description: "for 'auto': follow eligible conversations automatically"},
+		}},
 		{Name: "approvals", Description: "show or set this conversation's approval gate (ask/auto); auto grants every gated tool without asking", builtin: true, run: localApprovals, Params: []slashParam{
 			{Name: "mode", Kind: "enum", Values: []string{"ask", "auto"}, Description: "empty = show the current mode"},
 		}},
