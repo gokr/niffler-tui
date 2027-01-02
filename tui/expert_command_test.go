@@ -147,6 +147,21 @@ func TestExpertStatusReadout(t *testing.T) {
 		}
 	}
 
+	// Without a configured judge the readout says so and never claims the
+	// judge is "the conversation's own model".
+	m = newTestModel()
+	m.applyExpertStatusMsg(expertStatusMsg{status: map[string]any{
+		"following": false, "domainAvailable": true, "auto": true,
+		"judgeModel": "", "judgeProvider": "",
+		"minToolCalls": 4, "maxFollows": 3, "skipPrefixes": "bench-,test-",
+		"judgments": 0, "silences": 0, "steers": 0, "accepted": 0, "errors": 0,
+	}})
+	text = m.blocks[len(m.blocks)-1].text
+	if !strings.Contains(text, "judge not configured") ||
+		strings.Contains(text, "conversation's own model") {
+		t.Fatalf("readout without a judge:\n%s", text)
+	}
+
 	// A missing domain is reported, not hidden.
 	m = newTestModel()
 	m.applyExpertStatusMsg(expertStatusMsg{status: map[string]any{

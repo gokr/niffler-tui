@@ -297,6 +297,9 @@ func (m *model) applyExpertStatusMsg(msg expertStatusMsg) {
 			jp = v
 		}
 		lines = append(lines, "  "+t(m.loc, "expert.judge", jp, jm))
+		if jp == "" || jm == "" {
+			lines = append(lines, "  "+t(m.loc, "expert.judgeMissing"))
+		}
 		lines = append(lines, "  "+t(m.loc, "expert.thresholds",
 			fmt.Sprint(st["minToolCalls"]), fmt.Sprint(st["maxFollows"]),
 			fmt.Sprint(st["skipPrefixes"])))
